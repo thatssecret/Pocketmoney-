@@ -1,0 +1,101 @@
+name: Build Pocket Money Standalone APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "pocket-money-master-demo.zip"
+      - ".github/workflows/android-demo-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pocket-money-standalone-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Android Standalone APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Extract app source
+        run: unzip -q pocket-money-master-demo.zip
+
+      - name: Verify Demo Mode
+        working-directory: pocket-money
+        run: |
+          grep -q 'export const DEMO_MODE = true;' src/config/appConfig.ts
+          echo "Demo Mode is ON."
+
+      - name: Install dependencies
+        working-directory: pocket-money
+        run: |
+          npm install
+          npx expo install --fix
+
+      - name: Generate Android project
+        working-directory: pocket-money
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Configure release APK signing
+        working-directory: pocket-money/android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gradle_file = Path("app/build.gradle")
+          source = gradle_file.read_text()
+          match = re.search(r'(?m)^(\s*)release\s*\{', source)
+          if not match:
+              raise SystemExit("Could not find the release buildType in app/build.gradle")
+
+          block_start = match.end()
+          block_end = source.find("\n" + match.group(1) + "}", block_start)
+          if block_end < 0:
+              raise SystemExit("Could not find the end of the release buildType")
+
+          release_block = source[block_start:block_end]
+          if "signingConfig signingConfigs.debug" not in release_block:
+              source = (
+                  source[:block_start]
+                  + "\n            signingConfig signingConfigs.debug"
+                  + source[block_start:]
+              )
+
+          gradle_file.write_text(source)
+          print("Release APK configured with the standard debug signing key for testing.")
+          PY
+
+      - name: Build standalone release APK
+        working-directory: pocket-money/android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Verify APK output
+        run: |
+          test -f pocket-money/android/app/build/outputs/apk/release/app-release.apk
+          ls -lh pocket-money/android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload standalone APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocket-money-standalone-apk
+          path: pocket-money/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
