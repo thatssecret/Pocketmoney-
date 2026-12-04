@@ -1,0 +1,66 @@
+name: Build Pocket Money Demo APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "pocket-money-master-demo.zip"
+      - ".github/workflows/android-demo-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pocket-money-demo-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Android Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Extract app source
+        run: unzip -q pocket-money-master-demo.zip
+
+      - name: Verify Demo Mode
+        working-directory: pocket-money
+        run: |
+          grep -q 'export const DEMO_MODE = true;' src/config/appConfig.ts
+          echo "Demo Mode is ON."
+
+      - name: Install dependencies
+        working-directory: pocket-money
+        run: |
+          npm install
+          npx expo install --fix
+
+      - name: Generate Android project
+        working-directory: pocket-money
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build debug APK
+        working-directory: pocket-money/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocket-money-demo-apk
+          path: pocket-money/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
